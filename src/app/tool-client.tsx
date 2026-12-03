@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -10,9 +11,21 @@ import {
 } from 'react';
 import { ToolShell, useTool, ImportExport } from '@itsjust/core';
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string';
-import { toolConfig, templateBaseVersion, Canvas, Toolbar, Sidebar, summaryText } from '@/tool';
-import { percentageCalculatorTool } from '@/tool/tool-definition';
-import type { ToolState } from '@/tool/types';
+import {
+  toolConfig,
+  templateBaseVersion,
+  Canvas,
+  Toolbar,
+  Sidebar,
+  shapeGeneratorTool,
+  applyShortcut,
+  shortcutAction,
+  randomState,
+  summaryText,
+  renderSvg,
+} from '@/tool';
+import type { ToolState, ShortcutAction } from '@/tool';
+import type { ToolbarActions } from '@itsjust/core';
 
 export default function ToolClient() {
   const ToolShellCompat = ToolShell as unknown as ComponentType<Record<string, unknown>> & {
@@ -23,7 +36,7 @@ export default function ToolClient() {
     StatusBar?: ComponentType<{ children?: ReactNode }>;
   };
   const canvasRef = useRef<HTMLDivElement>(null);
-  const tool = useTool<ToolState>(percentageCalculatorTool, canvasRef);
+  const tool = useTool<ToolState>(shapeGeneratorTool, canvasRef);
   const setToolData = tool.state.setData;
   const showToast = tool.toast;
   const [isSharing, setIsSharing] = useState(false);
@@ -34,14 +47,65 @@ export default function ToolClient() {
 
   const title = toolConfig.name;
   const state = tool.state.data;
+  const { canUndo, canRedo, undo, redo } = tool.state;
 
-  const handleStateChange = useCallback(
-    (updater: (prev: ToolState) => ToolState) => {
-      setToolData(updater);
-    },
-    [setToolData]
-  );
+  const doRandomize = useCallback(() => {
+    setToolData(randomState());
+  }, [setToolData]);
 
+  const doCopySvg = useCallback(async () => {
+    if (state.isEmpty) {
+      showToast('Nothing to copy — generate a shape first', 'error');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(renderSvg(state));
+      showToast('SVG markup copied to clipboard', 'success');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to copy SVG';
+      showToast(message, 'error');
+    }
+  }, [showToast, state]);
+
+  // ── Real keyboard shortcut handlers (no fake hotkeys) ─────────────────────
+  // Latest values are mirrored into refs so a single stable window listener can
+  // react to every key without re-subscribing on each render.
+  const stateRef = useRef(state);
+  const doRandomizeRef = useRef(doRandomize);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  useEffect(() => {
+    doRandomizeRef.current = doRandomize;
+  }, [doRandomize]);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const action: ShortcutAction | null = shortcutAction(event);
+      if (!action) return;
+      event.preventDefault();
+      if (action.type === 'randomize') {
+        doRandomizeRef.current();
+      } else {
+        setToolData((prev) => applyShortcut(prev, action));
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [setToolData]);
+
+  // ── Shared-URL hydration ──────────────────────────────────────────────────
   useEffect(() => {
     if (hasLoadedSharedState.current) return;
     hasLoadedSharedState.current = true;
@@ -52,30 +116,20 @@ export default function ToolClient() {
       const serialized = decompressFromEncodedURIComponent(encodedState);
       if (!serialized) throw new Error('Invalid shared URL');
       const parsed: unknown = JSON.parse(serialized);
-      const deserialized = percentageCalculatorTool.deserialize(parsed);
+      const deserialized = shapeGeneratorTool.deserialize(parsed);
       if (!deserialized.success) throw new Error(deserialized.error);
       setToolData(deserialized.data);
-      showToast('Loaded state from shared URL', 'success');
+      showToast('Loaded shape from shared URL', 'success');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to load shared URL';
       showToast(message, 'error');
     }
   }, [setToolData, showToast]);
 
-  const handleCopyResult = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(`${title}\n${summaryText(state)}`);
-      showToast('Result copied to clipboard', 'success');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to copy result';
-      showToast(message, 'error');
-    }
-  }, [showToast, state, title]);
-
   const handleShare = useCallback(async () => {
     setIsSharing(true);
     try {
-      const serialized = percentageCalculatorTool.serialize(state);
+      const serialized = shapeGeneratorTool.serialize(stateRef.current);
       const encodedState = compressToEncodedURIComponent(serialized);
       if (!encodedState) throw new Error('Failed to encode state for URL');
       const url = new URL(window.location.href);
@@ -101,15 +155,31 @@ export default function ToolClient() {
     } finally {
       setIsSharing(false);
     }
-  }, [showToast, state, title]);
+  }, [showToast, title]);
+
+  const toolbarActions = useMemo<ToolbarActions>(
+    () => ({
+      onUndo: canUndo ? undo : undefined,
+      onRedo: canRedo ? redo : undefined,
+      canUndo,
+      canRedo,
+      onExport: tool.handleExport,
+      onReset: () => setToolData({ ...shapeGeneratorTool.initialState }),
+      supportedFormats: tool.supportedFormats,
+    }),
+    [canUndo, canRedo, undo, redo, tool.handleExport, tool.supportedFormats, setToolData]
+  );
 
   const toolbarContent = (
     <>
       <Toolbar
         state={state}
         onChange={(next) => setToolData(() => next)}
-        onClear={() => setToolData((prev) => ({ ...prev, history: [] }))}
-        onCopy={() => void handleCopyResult()}
+        onRandomize={doRandomize}
+        onCopy={() => void doCopySvg()}
+        onRemove={() => setToolData((prev) => ({ ...prev, isEmpty: true }))}
+        onClear={() => setToolData(() => ({ ...shapeGeneratorTool.initialState }))}
+        isEmpty={state.isEmpty}
       />
       <ImportExport
         formats={tool.supportedFormats}
@@ -122,27 +192,22 @@ export default function ToolClient() {
     </>
   );
 
-  const sidebarContent = <Sidebar state={state} onChange={(next) => setToolData(() => next)} />;
+  const sidebarContent = (
+    <Sidebar state={state} isEmpty={state.isEmpty} onCopySvg={() => void doCopySvg()} />
+  );
 
   const canvasContent = (
-    <div ref={canvasRef}>
-      <Canvas
-        state={state}
-        onChange={(next) => setToolData(() => next)}
-        onSaveHistory={(text) =>
-          setToolData((prev) => ({
-            ...prev,
-            history: [{ text, createdAt: new Date().toISOString() }, ...prev.history].slice(0, 20),
-          }))
-        }
-      />
+    <div ref={canvasRef} className="h-full min-h-0">
+      <Canvas state={state} onChange={(next) => setToolData(() => next)} isEmpty={state.isEmpty} />
     </div>
   );
 
   const statusBarContent = (
     <>
       <span
-        className={`status-slot status-slot-state ${tool.state.isDirty ? 'status-unsaved' : 'status-saved'}`}
+        className={`status-slot status-slot-state ${
+          tool.state.isDirty ? 'status-unsaved' : 'status-saved'
+        }`}
       >
         {tool.state.isDirty ? (
           <>
@@ -155,9 +220,7 @@ export default function ToolClient() {
           'Ready'
         )}
       </span>
-      <span className="status-slot status-slot-mode">{state.mode}</span>
       <span className="status-slot status-slot-summary">{summaryText(state)}</span>
-      <span className="status-slot status-slot-history">{state.history.length} saved</span>
       <span className="status-slot status-slot-tool-version">Tool v{toolConfig.version}</span>
       <span className="status-slot status-slot-template-version">
         Template v{templateBaseVersion}
@@ -176,6 +239,7 @@ export default function ToolClient() {
   return (
     <ToolShellCompat
       config={toolConfig}
+      actions={toolbarActions}
       sidebarOpen={sidebarOpen}
       onSidebarChange={setSidebarOpen}
       toolbar={toolbarContent}

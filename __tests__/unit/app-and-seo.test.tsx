@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { generateJsonLd, generateToolMetadata } from '@/lib/seo';
 import toolConfig from '@/tool/tool.config';
 import { getPublicSiteUrl, templateMetadata } from '@/tool/template-metadata';
-import { percentageCalculatorTool } from '@/tool/tool-definition';
+import { shapeGeneratorTool } from '@/tool/tool-definition';
 import { Canvas } from '@/tool/components/Canvas';
 import { Sidebar } from '@/tool/components/Sidebar';
 import { Toolbar } from '@/tool/components/Toolbar';
@@ -93,44 +93,34 @@ describe('app and seo', () => {
   it('covers tool definition and helper exports', async () => {
     expect(cn('a', undefined, 'b', false, null, 'c')).toBe('a b c');
     expect(getPublicSiteUrl()).toBe('http://localhost:3000');
-    expect(percentageCalculatorTool.name).toBe(toolConfig.name);
+    expect(shapeGeneratorTool.name).toBe(toolConfig.name);
     expect(
-      percentageCalculatorTool.deserialize({
-        mode: 'change',
-        changeFrom: '80',
-        changeTo: '100',
-        history: [{ text: 'X% of Y: 30', createdAt: '2026-11-21T10:00:00.000Z' }],
+      shapeGeneratorTool.deserialize({
+        shape: 'hexagon',
+        size: 250,
       })
     ).toEqual({
       success: true,
       data: {
-        mode: 'change',
-        percentageOf: BASE_DEFAULT_STATE.percentageOf,
-        ofBase: BASE_DEFAULT_STATE.ofBase,
-        changeFrom: '80',
-        changeTo: '100',
-        reversePart: BASE_DEFAULT_STATE.reversePart,
-        reversePercent: BASE_DEFAULT_STATE.reversePercent,
-        addSubValue: BASE_DEFAULT_STATE.addSubValue,
-        addSubPercent: BASE_DEFAULT_STATE.addSubPercent,
-        addSubOp: BASE_DEFAULT_STATE.addSubOp,
-        compoundA: BASE_DEFAULT_STATE.compoundA,
-        compoundB: BASE_DEFAULT_STATE.compoundB,
-        history: [{ text: 'X% of Y: 30', createdAt: '2026-11-21T10:00:00.000Z' }],
+        shape: 'hexagon',
+        size: 250,
+        strokeWidth: BASE_DEFAULT_STATE.strokeWidth,
+        fillOpacity: BASE_DEFAULT_STATE.fillOpacity,
+        fillColor: BASE_DEFAULT_STATE.fillColor,
+        strokeColor: BASE_DEFAULT_STATE.strokeColor,
+        isEmpty: BASE_DEFAULT_STATE.isEmpty,
       },
     });
-    const repaired = percentageCalculatorTool.deserialize({ nope: true });
+    const repaired = shapeGeneratorTool.deserialize({ nope: true });
     expect(repaired.success).toBe(true);
     if (repaired.success) {
-      expect(repaired.data.mode).toBe(BASE_DEFAULT_STATE.mode);
-      expect(repaired.data.history).toEqual([]);
+      expect(repaired.data.shape).toBe(BASE_DEFAULT_STATE.shape);
     }
-    expect(
-      percentageCalculatorTool.serialize({ ...BASE_DEFAULT_STATE, changeFrom: '80' })
-    ).toContain('"changeFrom":"80"');
+    expect(shapeGeneratorTool.serialize({ ...BASE_DEFAULT_STATE, size: 250 })).toContain(
+      '"size":250'
+    );
     const exporters =
-      (percentageCalculatorTool as { exporters?: Array<{ loader: ExporterLoader }> }).exporters ??
-      [];
+      (shapeGeneratorTool as { exporters?: Array<{ loader: ExporterLoader }> }).exporters ?? [];
     expect(exporters).toHaveLength(4);
     const first = exporters[0];
     expect(first).toBeDefined();
@@ -146,19 +136,32 @@ describe('app and seo', () => {
         <Toolbar
           state={{ ...BASE_DEFAULT_STATE }}
           onChange={() => {}}
-          onClear={() => {}}
+          onRandomize={() => {}}
           onCopy={() => {}}
+          onRemove={() => {}}
+          onClear={() => {}}
+          isEmpty={false}
         />
-        <Sidebar state={{ ...BASE_DEFAULT_STATE }} onChange={() => {}} />
+        <Sidebar state={{ ...BASE_DEFAULT_STATE }} isEmpty={false} onCopySvg={() => {}} />
         <Canvas
-          state={{ ...BASE_DEFAULT_STATE, mode: 'of', percentageOf: '20', ofBase: '150' }}
+          state={{ ...BASE_DEFAULT_STATE, shape: 'star' }}
           onChange={() => {}}
+          isEmpty={false}
         />
       </>
     );
 
-    expect(screen.getByTestId('mode-tab-of')).toBeInTheDocument();
-    expect(screen.getByTestId('result-card')).toBeInTheDocument();
-    expect(screen.getByTestId('result-main')).toHaveTextContent('30');
+    expect(screen.getByTestId('toolbar-shape-circle')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-randomize')).toBeInTheDocument();
+    expect(screen.getByTestId('shape-sidebar')).toBeInTheDocument();
+    expect(screen.getByTestId('shape-preview')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Star shape preview' })).toBeInTheDocument();
+    expect(screen.getByTestId('shape-tab-star')).toBeInTheDocument();
+  });
+
+  it('renders the empty canvas state', () => {
+    render(<Canvas state={{ ...BASE_DEFAULT_STATE }} onChange={() => {}} isEmpty />);
+    expect(screen.getByTestId('canvas-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('shape-preview')).not.toBeInTheDocument();
   });
 });

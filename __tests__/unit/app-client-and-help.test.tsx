@@ -4,6 +4,18 @@ import type { ReactNode } from 'react';
 import ToolClient from '@/app/tool-client';
 import ToolClientWrapper from '@/app/tool-client-wrapper';
 
+const { shapeState } = vi.hoisted(() => ({
+  shapeState: {
+    shape: 'circle',
+    size: 320,
+    strokeWidth: 8,
+    fillOpacity: 0.85,
+    fillColor: '#10b981',
+    strokeColor: '#047857',
+    isEmpty: false,
+  },
+}));
+
 vi.mock('next/link', () => ({
   default: ({ href, children, ...props }: { href: string; children: ReactNode }) => (
     <a href={href} {...props}>
@@ -38,24 +50,14 @@ vi.mock('@itsjust/core', () => ({
   ),
   useTool: () => ({
     state: {
-      data: {
-        mode: 'of',
-        percentageOf: '20',
-        ofBase: '150',
-        changeFrom: '80',
-        changeTo: '100',
-        reversePart: '30',
-        reversePercent: '15',
-        addSubValue: '250',
-        addSubPercent: '20',
-        addSubOp: 'add',
-        compoundA: '20',
-        compoundB: '30',
-        history: [],
-      },
+      data: { ...shapeState },
       setData: mockSetData,
       isDirty: false,
       lastSaved: 'just now',
+      canUndo: true,
+      canRedo: true,
+      undo: vi.fn(),
+      redo: vi.fn(),
     },
     toast: mockToast,
     supportedFormats: ['json'],
@@ -68,41 +70,31 @@ vi.mock('@itsjust/core', () => ({
 
 vi.mock('@/tool', () => ({
   toolConfig: {
-    id: '1795287972',
-    name: 'Percentage Calculator',
+    id: 'shape-generator',
+    name: 'Shape Generator',
     version: '1.0.0',
     features: { sidebar: true },
-    theme: { brand: 'Percentage Calculator' },
+    theme: { brand: 'Shape Generator' },
   },
-  templateBaseVersion: '1.1.0',
-  Canvas: ({ state }: { state: Record<string, unknown> }) => <div>canvas:{String(state.mode)}</div>,
+  templateBaseVersion: '1.4.0',
+  Canvas: ({ state }: { state: Record<string, unknown> }) => (
+    <div>canvas:{String(state.shape)}</div>
+  ),
   Toolbar: () => <div>toolbar</div>,
   Sidebar: () => <div>sidebar</div>,
-  summaryText: () => 'summary',
-}));
-
-vi.mock('@/tool/tool-definition', () => ({
-  percentageCalculatorTool: {
-    serialize: (state: unknown) => JSON.stringify(state),
-    deserialize: () => ({
-      success: true,
-      data: {
-        mode: 'of',
-        percentageOf: '20',
-        ofBase: '150',
-        changeFrom: '80',
-        changeTo: '100',
-        reversePart: '30',
-        reversePercent: '15',
-        addSubValue: '250',
-        addSubPercent: '20',
-        addSubOp: 'add',
-        compoundA: '20',
-        compoundB: '30',
-        history: [],
-      },
-    }),
+  shapeGeneratorTool: {
+    initialState: shapeState,
+    serialize: (s: unknown) => JSON.stringify(s),
+    deserialize: () => ({ success: true, data: shapeState }),
   },
+  applyShortcut: (s: unknown, action: { type: string }) => ({
+    ...(s as object),
+    __action: action.type,
+  }),
+  shortcutAction: () => null,
+  randomState: () => shapeState,
+  summaryText: () => 'summary',
+  renderSvg: () => '<svg></svg>',
 }));
 
 describe('app client and help page', () => {
@@ -125,6 +117,13 @@ describe('app client and help page', () => {
     expect(screen.getByTestId('dynamic-tool-client')).toBeInTheDocument();
   });
 
+  it('renders the tool shell with toolbar, sidebar and canvas', () => {
+    render(<ToolClient />);
+    expect(screen.getByText('toolbar')).toBeInTheDocument();
+    expect(screen.getByText('sidebar')).toBeInTheDocument();
+    expect(screen.getByText('canvas:circle')).toBeInTheDocument();
+  });
+
   it('handles share flow in tool client', async () => {
     render(<ToolClient />);
 
@@ -132,5 +131,16 @@ describe('app client and help page', () => {
     fireEvent.click(screen.getByText('trigger-share'));
 
     expect(mockToast).toHaveBeenCalled();
+  });
+
+  it('registers a window keyboard handler that is cleaned up on unmount', () => {
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    const { unmount } = render(<ToolClient />);
+    expect(addSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+    unmount();
+    expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
   });
 });
